@@ -2,7 +2,7 @@
 Tensor utilities: split, chunk, and slice operations.
 
 We use raw numpy arrays — no NCCL, no torch.distributed, no real GPUs.
-Everything is a local simulation for teaching purposes.
+Everything is a local simulation for demonstrating data-flow semantics.
 """
 
 from __future__ import annotations

@@ -5,7 +5,7 @@ build-backend = "setuptools.backends._legacy:_Backend"
 [project]
 name = "distributed-infra-lab"
 version = "0.1.0"
-description = "Small but solid distributed communication primitives lab — for AI Infra interview preparation"
+description = "Distributed communication primitives lab — Ring AllReduce, MoE routing, and collective benchmarks"
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.24",

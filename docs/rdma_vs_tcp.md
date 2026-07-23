@@ -117,7 +117,7 @@ flowchart LR
 - **NVLink Ring**：利用 NVLink 高带宽
 - **PCIe 直连**：同节点不同 PCIe 域
 
-## 面试官可能追问的问题
+## 关键设计问题
 
 ### 1. RDMA 的三种实现：InfiniBand、RoCE、iWARP 的区别？
 
@@ -160,4 +160,4 @@ GPU Mem → GPU Mem of peer (跨 PCIe + RDMA)
 - 拥塞控制
 - 实际延迟和带宽模拟
 
-目的是帮助理解通信模式本身，而非模拟硬件细节。
+目的是聚焦于通信模式而非硬件细节的实现。

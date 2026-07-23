@@ -1,55 +1,37 @@
-# Distributed Infra Lab — Interview Q&A
+# Distributed Infra Lab — Technical Reference
 
-面向 AI Infra 岗位面试的答辩材料。基于 distributed-infra-lab 项目的实际代码和测试输出（23 tests passed, 4 demos verified）。
-
----
-
-## 一、项目介绍
-
-### 1 分钟版本
-
-> 这是一个**分布式通信原语的教学项目**，用约 1500 行 Python + numpy 模拟实现。
->
-> 它演示了 5 个核心原语：Ring AllReduce、ReduceScatter、AllGather、MoE Dispatch 和 MoE Combine。
-> 每个原语都有带详细日志的 demo 和完整的 pytest 测试（23 passed）。
->
-> **证明了面试者能分清 AllReduce 的两阶段、理解 MoE 的 All-to-All 通信模式、能解释 order_map 为什么是必须的**。
->
-> 它**没有实现**真实 NCCL、RDMA、GPU kernel 或训练框架——它是一个 educational lab，不是生产系统。
-
-### 3 分钟版本
-
-> **为什么做这个项目**：AI Infra 面试中 Ring AllReduce 和 MoE 路由几乎必考，但网上资料要么只有公式看不到数据流，要么被封装在 NCCL/DeepSpeed/Megatron 里。这个项目让每个字节的流动都清晰可见。
->
-> **实现了什么**：5 个独立模块，4 个可运行 demo，23 个 pytest 用例。
-> Ring AllReduce 分两阶段——scatter-reduce（W-1 步累加）+ all-gather（W-1 步收集）。
-> MoE 路由完整走通 router → dispatch（order_map 记录）→ combine（加权求和）。
->
-> **证明了什么能力**：
-> - 理解分布式通信的拓扑和通信量分析
-> - 能独立实现和验证 AllReduce 算法
-> - 理解 MoE 的 all-to-all 通信模式和 token 路由机制
-> - 能写教学级文档（含 Mermaid 图和面试 Q&A）
->
-> **没有实现什么**：真实 NCCL/GPU/RDMA 调用、多机通信、训练框架、性能优化。
-
-### 5 分钟版本
-
-> *（在前面的基础上增加以下内容）*
->
-> **项目结构**：代码分 4 层。common（SimRank 模拟 GPU rank、tensor 分片合并），collectives（ring_allreduce 以 allgather 为子模块复用，reduce_scatter 独立），moe（router → dispatch → combine 三组件），以及 benchmarks 和 docs。
->
-> **一个关键细节**：Ring AllReduce scatter-reduce 结束后，fully-reduced chunk 不在 rank r 的 slot r，而在 slot (r+1)%W。代码中 `allgather_chunks = [owned_chunks[(r - 1) % W] for r in range(W)]` 进行一次循环右移。这个细节在 NCCL 中以不同方式处理，但能准确说出它说明对算法实现的真正理解。
->
-> **项目限制**：benchmark 显示 ring "比 naive 慢"——因为 Python 模拟没有真实通信延迟，纯 numpy 次数越多越慢。真实系统中 ring 对带宽的节省来源于 RDMA 下通信与计算可以流水线重叠。
+基于 distributed-infra-lab 项目的实际代码和测试输出（23 tests passed, 4 demos verified）。
 
 ---
 
-## 二、核心问题答辩
+## 一、项目概述
+
+### 概要
+
+这是一个**分布式通信原语的结构化实现**，用约 1500 行 Python + numpy 实现核心原语的数据流。
+
+实现内容：5 个核心原语——Ring AllReduce、ReduceScatter、AllGather、MoE Dispatch 和 MoE Combine。
+每个原语都有带详细日志的 demo 和完整的 pytest 测试（23 passed）。
+
+**未实现**：真实 NCCL、RDMA、GPU kernel 或训练框架——这是一个工程原型，不是生产系统。
+
+### 项目结构
+
+代码分 4 层。common（SimRank 模拟 GPU rank、tensor 分片合并），collectives（ring_allreduce 以 allgather 为子模块复用，reduce_scatter 独立），moe（router → dispatch → combine 三组件），以及 benchmarks 和 docs。
+
+### 关键实现细节
+
+Ring AllReduce scatter-reduce 结束后，fully-reduced chunk 不在 rank r 的 slot r，而在 slot (r+1)%W。代码中 `allgather_chunks = [owned_chunks[(r - 1) % W] for r in range(W)]` 进行一次循环右移。这个细节在 NCCL 中以不同方式处理，但准确理解它说明对算法实现的深入掌握。
+
+**项目限制**：benchmark 显示 ring "比 naive 慢"——因为 Python 模拟没有真实通信延迟，纯 numpy 次数越多越慢。真实系统中 ring 对带宽的节省来源于 RDMA 下通信与计算可以流水线重叠。
+
+---
+
+## 二、核心问题分析
 
 ### Q1: 为什么需要 Ring AllReduce？
 
-**问题本质**：分布式训练中每个 GPU 独立计算梯度，AllReduce 用于在所有 GPU 间同步这些梯度。
+**背景**：分布式训练中每个 GPU 独立计算梯度，AllReduce 用于在所有 GPU 间同步这些梯度。
 
 **朴素方案**：All-to-All Broadcast。每个 GPU 把梯度发给所有其他 GPU。通信量 = O(N * (W-1))。8 GPU 时每 GPU 发 7 次，每增加一个 GPU 带宽需求就增加一份。
 
@@ -237,164 +219,138 @@ RDMA 路径：GPU（注册显存）-> HCA -> 网络（0 次 CPU 拷贝），CPU 
 
 ### Q13: 为什么本项目没有实现真实 RDMA？
 
-RDMA 需要 InfiniBand HCA / RoCE 网卡硬件。教学焦点是通信模式而非硬件细节。概念在 `docs/rdma_vs_tcp.md` 中呈现。
+RDMA 需要 InfiniBand HCA / RoCE 网卡硬件。实现焦点是通信模式而非硬件细节。概念在 `docs/rdma_vs_tcp.md` 中呈现。
 
 ### Q14: 这个项目和 NCCL 的差异是什么？
 
-本项目: Python + numpy, 本地 copy 模拟, 逻辑单 ring，教学目的。
+本项目: Python + numpy, 本地 copy 模拟, 逻辑单 ring，用于演示数据流。
 NCCL: C++ + CUDA, GPU RDMA/NVLink, 自适应拓扑（ring/tree/nvlink）, 极致优化。
 
-本项目教 NCCL "做什么"而非"怎么做"。
+本项目展示 NCCL 的"做什么"而非"怎么做"。
 
 ### Q15: 这个项目和 Megatron / DeepSpeed 的差异是什么？
 
-Megatron/DeepSpeed 用通信原语搭建完整训练系统（TP/PP/DP/ZeRO/MoE）。本项目理解原语本身的数据流。类比：本项目像 ALU 逻辑门，Megatron/DeepSpeed 像完整 CPU。
+Megatron/DeepSpeed 用通信原语搭建完整训练系统（TP/PP/DP/ZeRO/MoE）。本项目聚焦原语本身的数据流。类比：本项目像基本逻辑门，Megatron/DeepSpeed 像完整 CPU。
 
 ---
 
-## 三、白板讲解脚本
+## 三、算法讲解
 
-### 脚本 1：Ring AllReduce（5 分钟）
+### Ring AllReduce 讲解
 
-**0:00 - 0:30 | 问题引出**
-"分布式训练中每块 GPU 各自算梯度，但更新前必须让所有 GPU 看到相同的平均梯度——这就是 AllReduce 解决的问题。最直接的方式是每块 GPU 把梯度广播给所有其他卡，但假设有 100 张卡，每张卡要发 99 次——带宽需求随卡数线性增长。怎么优化？"
+**问题引出**
+分布式训练中每块 GPU 各自算梯度，但更新前必须让所有 GPU 看到相同的平均梯度——这就是 AllReduce 解决的问题。最直接的方式是每块 GPU 把梯度广播给所有其他卡，但假设有 100 张卡，每张卡要发 99 次——带宽需求随卡数线性增长。
 
-**0:30 - 1:30 | 方案概览**
-"Ring AllReduce 的答案是：把 GPU 排成一个逻辑环。每张卡只和左右邻居说话。数据拆成 chunk 在环上流动。不管有多少卡，每张卡总共只发送 2N 个元素（N 是梯度总大小）。注意，2N 和卡数 W 无关。"
+**方案概览**
+Ring AllReduce 的答案是：把 GPU 排成一个逻辑环。每张卡只和左右邻居通信。数据拆成 chunk 在环上流动。不管有多少卡，每张卡总共只发送 2N 个元素（N 是梯度总大小）。2N 和卡数 W 无关。
 
-1:30 - 3:00 | 数据流（白板上画 4 个 rank 的环）
-"第一阶段叫 scatter-reduce。4 张卡，每张有 8 个元素的梯度，拆成 4 个 chunk 每 chunk 2 元素。"
+**数据流（4 个 rank 的环）**
+第一阶段叫 scatter-reduce。4 张卡，每张有 8 个元素的梯度，拆成 4 个 chunk 每 chunk 2 元素。
 
-"Step 1：rank 0 把 chunk 0 发给 rank 1，同时从 rank 3 收到 chunk 3——收到后累加到自己的 chunk 3 上。1+4=5。其他卡同理。"
+Step 1：rank 0 把 chunk 0 发给 rank 1，同时从 rank 3 收到 chunk 3——收到后累加到自己的 chunk 3 上。1+4=5。其他卡同理。
 
-"Step 2：继续转圈。注意每步发送的 chunk 索引在变——Step 1 发 chunk 0，Step 2 发 chunk 3（刚刚累加过的），Step 3 发 chunk 2。"
+Step 2：继续转圈。注意每步发送的 chunk 索引在变——Step 1 发 chunk 0，Step 2 发 chunk 3（刚刚累加过的），Step 3 发 chunk 2。
 
-"3 步后，每个 rank 有一个 chunk 累加了所有 4 张卡的数据：rank 0 的 chunk 1=10，rank 1 的 chunk 2=10，rank 2 的 chunk 3=10，rank 3 的 chunk 0=10。"
+3 步后，每个 rank 有一个 chunk 累加了所有 4 张卡的数据：rank 0 的 chunk 1=10，rank 1 的 chunk 2=10，rank 2 的 chunk 3=10，rank 3 的 chunk 0=10。
 
-**3:00 - 4:00 | 第二阶段 + 清理（白板上继续）**
-"第二阶段叫 all-gather。需要把分散在各 rank 的归约 chunk 复制给所有人。但注意，归约 chunk 目前不在正确的位置——rank 0 持有的是 chunk 1 的归约结果，不是 chunk 0。"
+**第二阶段 + 清理**：第二阶段叫 all-gather。需要把分散在各 rank 的归约 chunk 复制给所有人。但注意，归约 chunk 目前不在正确的位置——rank 0 持有的是 chunk 1 的归约结果，不是 chunk 0。
 
-"先做一次 reorder：把 rank 0 的 chunk 1（归约后）给到最终 chunk 1 的位置，rank 3 的 chunk 0 给到 chunk 0 的位置……这样 rank r 现在持有 chunk r 的归约结果。"
+先做一次 reorder：把 rank 0 的 chunk 1（归约后）给到最终 chunk 1 的位置，rank 3 的 chunk 0 给到 chunk 0 的位置……这样 rank r 现在持有 chunk r 的归约结果。
 
-"然后 3 步 all-gather：每步每 rank 发送自己的 chunk 给下家，收到上家的 chunk 填到对应 slot。3 步后所有 slot 填满，每个 rank 有完整的 [10,10,10,10,10,10,10,10]。"
+然后 3 步 all-gather：每步每 rank 发送自己的 chunk 给下家，收到上家的 chunk 填到对应 slot。3 步后所有 slot 填满，每个 rank 有完整的 [10,10,10,10,10,10,10,10]。
 
-**4:00 - 4:30 | 代价分析**
-"代价：2(W-1) 步，延迟与 W 成正比。小数据时不如 tree allreduce（log W 步）。现代框架（NCCL）根据消息大小自动选择算法。"
+**代价分析**：2(W-1) 步，延迟与 W 成正比。小数据时不如 tree allreduce（log W 步）。现代框架（NCCL）根据消息大小自动选择算法。
 
-**4:30 - 5:00 | 项目实现与差异**
-"本项目的 ring_allreduce 代码完全按这 5 步实现：split -> scatter-reduce loops -> extract -> reorder -> allgather。23 个测试验证了 2/4/8 rank 和随机值。真实 NCCL 在此基础上加了 GPU kernel launch、NVLink 拓扑感知、异步流水线。"
+**项目实现与差异**：本项目的 ring_allreduce 代码完全按这 5 步实现：split -> scatter-reduce loops -> extract -> reorder -> allgather。23 个测试验证了 2/4/8 rank 和随机值。真实 NCCL 在此基础上加了 GPU kernel launch、NVLink 拓扑感知、异步流水线。
 
-### 脚本 2：ReduceScatter + AllGather（5 分钟）
+### ReduceScatter + AllGather 讲解
 
-**0:00 - 0:30 | 问题引出**
-"Ring AllReduce 实际上由两个独立的子操作组成。这两个子操作在其他场景下也单独有用。"
+**问题引出**：Ring AllReduce 实际上由两个独立的子操作组成。这两个子操作在其他场景下也单独有用。
 
-**0:30 - 2:00 | ReduceScatter**
+**ReduceScatter**：做分布式归约但结果分散在各节点——每个节点只拿到归约结果的一个分片。
 
-"ReduceScatter 做分布式归约但结果分散在各节点——每个节点只拿到归约结果的一个分片。"
+4 个 rank，每 rank 8 元素。拆 chunk -> W-1 步环上累加。完成后 rank 0 有 chunk 0 的归约结果 [10,10]，rank 1 有 chunk 1 的 [10,10]……
 
-"白板上画 4 个 rank，每 rank 8 元素。拆 chunk -> W-1 步环上累加。完成后 rank 0 有 chunk 0 的归约结果 [10,10]，rank 1 有 chunk 1 的 [10,10]……"
+测试验证：merge_chunks([rank0_chunk, rank1_chunk, ...]) = 完整 AllReduce 结果。这个等式在 `test_reduce_scatter.py` 中通过断言验证。
 
-"测试验证：merge_chunks([rank0_chunk, rank1_chunk, ...]) = 完整 AllReduce 结果。这个等式在 `test_reduce_scatter.py` 中通过断言验证。"
+**应用场景**：ZeRO Distributed Optimizer。梯度归约后每 rank 只保留自己的参数分片梯度，不保留全部。Optimizer state 内存降低 W 倍。
 
-"**应用场景**：ZeRO Distributed Optimizer。梯度归约后每 rank 只保留自己的参数分片梯度，不保留全部。Optimizer state 内存降低 W 倍。"
+**AllGather**：各节点持有不同数据分片，将其收集到完整数据。
 
-**2:00 - 3:30 | AllGather**
+4 个 rank 各持 [1,1]/[2,2]/[3,3]/[4,4]。W-1 步环上转发：每步发 chunk[(r-s)%W] 到右邻，收到左邻的数据填对应 slot。3 步后所有 rank 都有 [1,1,2,2,3,3,4,4]。
 
-"AllGather 是逆操作：各节点持有不同数据分片，想收集到完整数据。"
+**应用场景**：Megatron 的 Tensor Parallelism。Column-parallel linear 的输出被拆在两块 GPU 上，需要 all-gather 恢复完整输出。
 
-"白板上画 4 个 rank 各持 [1,1]/[2,2]/[3,3]/[4,4]。W-1 步环上转发：每步发 chunk[(r-s)%W] 到右邻，收到左邻的数据填对应 slot。"
+**AllReduce 的关系**：AllReduce = ReduceScatter + AllGather。项目代码中 ring_allreduce 的 Phase 1 是 reduce_scatter（内联实现），Phase 2 是 allgather（独立模块调用）。
 
-"3 步后所有 rank 都有 [1,1,2,2,3,3,4,4]。"
+**独立 vs 组合**：组合使用：Ring AllReduce。单独使用：ReduceScatter（ZeRO）、AllGather（TP）。
 
-"**应用场景**：Megatron 的 Tensor Parallelism。Column-parallel linear 的输出被拆在两块 GPU 上，需要 all-gather 恢复完整输出。"
+**项目差异**：本项目 ReduceScatter 和 AllGather 的每步拓扑相同（逻辑环）。实际 NCCL 中 AllGather 和 ReduceScatter 可能使用不同的底层 kernel。
 
-**3:30 - 4:00 | AllReduce 的关系**
+### MoE Dispatch + Combine 讲解
 
-"所以 AllReduce = ReduceScatter + AllGather。项目代码中 ring_allreduce 的 Phase 1 是 reduce_scatter（内联实现），Phase 2 是 allgather（独立模块调用）。"
+**问题引出**：MoE 层用多个 expert FFN 替代标准 FFN，每个 token 只激活部分 expert。这带来了分布式问题：expert 可能在不同 GPU 上，token 怎么过去？怎么回来？
 
-**4:00 - 4:30 | 独立 vs 组合**
-"组合使用：Ring AllReduce。单独使用：ReduceScatter（ZeRO）、AllGather（TP）。理解分解有助于理解更复杂的通信模式。"
+**方案概览**：两阶段：Dispatch（token 发往 expert）和 Combine（expert 输出合并后召回）。中间需要 order_map 记录映射。
 
-**4:30 - 5:00 | 项目差异**
-"本项目 ReduceScatter 和 AllGather 的每步拓扑相同（逻辑环）。实际 NCCL 中 AllGather 和 ReduceScatter 可能使用不同的底层 kernel。"
+**Router 和 Dispatch**：
+Router 是一个小网络，输出每个 token 对所有 expert 的 score。选 top-2 -> softmax 出权重。
 
-### 脚本 3：MoE Dispatch + Combine（5 分钟）
+6 个 token、4 个 expert。token 0 -> expert 2 (w=0.702), expert 3 (w=0.298)。
 
-**0:00 - 0:30 | 问题引出**
-"MoE 层用多个 expert FFN 替代标准 FFN，每个 token 只激活部分 expert。这带来了分布式问题：expert 可能在不同 GPU 上，token 怎么过去？怎么回来？"
+Dispatch 根据 router 决策把 token hidden states 物理发送到对应 expert。注意这是 All-to-All——不同 expert 收到不同的 token 集合。
 
-**0:30 - 1:00 | 方案概览**
-"两阶段：Dispatch（token 发往 expert）和 Combine（expert 输出合并后召回）。中间需要 order_map 记录映射。"
+同时记录 order_map：expert 2 的 input[0]=token 0, input[1]=token 1...expert 3 的 input[0]=token 0, input[1]=token 1, input[2]=token 2, input[3]=token 4...
 
-**1:00 - 2:30 | Router 和 Dispatch**
+**Combine**：
+每个 expert 对自己的 token 做 FFN 计算。现在需要把输出收回来，恢复原始顺序。
 
-"Router 是一个小网络，输出每个 token 对所有 expert 的 score。选 top-2 -> softmax 出权重。"
-
-"白板上列 6 个 token、4 个 expert。token 0 -> expert 2 (w=0.702), expert 3 (w=0.298)。"
-
-"Dispatch 根据 router 决策把 token hidden states 物理发送到对应 expert。注意这是 All-to-All——不同 expert 收到不同的 token 集合。"
-
-"同时记录 order_map：expert 2 的 input[0]=token 0, input[1]=token 1...expert 3 的 input[0]=token 0, input[1]=token 1, input[2]=token 2, input[3]=token 4..."
-
-**2:30 - 3:30 | Combine**
-
-"每个 expert 对自己的 token 做 FFN 计算。现在需要把输出收回来，恢复原始顺序。"
-
-"Combine 分三步：
+Combine 分三步：
 1. 根据 order_map 建立反向查找表：expert e 的 input 中位置 j 对应原始 token t
 2. 对每个原始 token t，找出哪些 expert 处理过它（top-k），以及位置和权重
-3. 加权求和：combined[t] = sum(w_k * expert_k.output[local_pos_k])"
+3. 加权求和：combined[t] = sum(w_k * expert_k.output[local_pos_k])
 
-"白板上手算至少一个 token 的 combine：假设 token 0 的权重 w=[0.702, 0.298]，expert 3 输出 [A]，expert 2 输出 [B]。combined[0] = 0.702*A + 0.298*B。"
+手算至少一个 token 的 combine：假设 token 0 的权重 w=[0.702, 0.298]，expert 3 输出 [A]，expert 2 输出 [B]。combined[0] = 0.702*A + 0.298*B。
 
-**3:30 - 4:00 | 为什么顺序重要**
-"如果不使用 order_map 而假设专家输出按原始 token 顺序排列，会出错——expert 3 没有 token 3，其 output[3] 实际上是 token 4 的结果。错误的对应关系会导致静默错误。"
+**为什么顺序重要**：如果不使用 order_map 而假设专家输出按原始 token 顺序排列，会出错——expert 3 没有 token 3，其 output[3] 实际上是 token 4 的结果。错误的对应关系会导致静默错误。
 
-**4:00 - 4:30 | 代价分析**
-"MoE routing 本身是 All-to-All 通信：每个 GPU 向所有其他 GPU 发送数据。通信量 = top_k * token_per_gpu * hidden_dim。当 top_k 较大或 expert 数很多时，通信可能成为瓶颈。"
+**代价分析**：MoE routing 本身是 All-to-All 通信：每个 GPU 向所有其他 GPU 发送数据。通信量 = top_k * token_per_gpu * hidden_dim。当 top_k 较大或 expert 数很多时，通信可能成为瓶颈。
 
-**4:30 - 5:00 | 项目差异**
-"本项目是单机模拟，expert 就是 Python dict。真实系统中 expert 分散在 GPU 上，dispatch 使用 NCCL all-to-all，结合 tensor parallelism 增加复杂度。DeepSpeed MoE 还有 capacity、token dropping、auxiliary loss 等工程细节。"
+**项目差异**：本项目是单机模拟，expert 就是 Python dict。真实系统中 expert 分散在 GPU 上，dispatch 使用 NCCL all-to-all，结合 tensor parallelism 增加复杂度。DeepSpeed MoE 还有 capacity、token dropping、auxiliary loss 等工程细节。
 
-### 脚本 4：RDMA vs TCP（3 分钟）
+### RDMA vs TCP 讲解
 
-**0:00 - 0:30 | 问题引出**
-"分布式训练中 GPU 之间需要频繁传输大规模梯度数据。用普通的 TCP/IP 协议栈能行吗？答案是——行是行，但效率差很远。核心原因是 TCP 的路径太长了。"
+**问题引出**：分布式训练中 GPU 之间需要频繁传输大规模梯度数据。用普通的 TCP/IP 协议栈能行吗？答案是——行是行，但效率差很远。核心原因是 TCP 的路径太长了。
 
-**0:30 - 1:15 | TCP 的瓶颈**
+**TCP 的瓶颈**：
+TCP 路径：GPU -> PCIe -> CPU 内存 -> Socket Buffer（系统调用到内核态）-> NIC 驱动 -> NIC 硬件 -> 网络。
 
-"白板上画一条 TCP 路径：GPU -> PCIe -> CPU 内存 -> Socket Buffer（系统调用到内核态）-> NIC 驱动 -> NIC 硬件 -> 网络。"
-
-"注意这里的 3 个问题：
+3 个问题：
 1. 4 次内存拷贝（GPU->CPU 内存->Socket Buffer->NIC 的 DMA->对端反转）
 2. 两次系统调用（send/recv 触发用户态/内核态切换）
 3. 每个数据包都触发 CPU 中断
 
-结果：30-70% 的 CPU 被网络栈消耗，100Gbps 网卡只能用到 60-80 Gbps。"
+结果：30-70% 的 CPU 被网络栈消耗，100Gbps 网卡只能用到 60-80 Gbps。
 
-**1:15 - 2:15 | RDMA 的方案**
+**RDMA 的方案**：
+RDMA 把 CPU 彻底踢出数据路径。RDMA 路径：GPU（注册显存）-> HCA（网卡直接 DMA 读显存）-> 网络 -> HCA -> GPU。
 
-"RDMA 把 CPU 彻底踢出数据路径。白板画 RDMA 路径：GPU（注册显存）-> HCA（网卡直接 DMA 读显存）-> 网络 -> HCA -> GPU。"
-
-"关键概念：
+关键概念：
 1. Memory Registration：GPU 显存预先注册到 HCA，HCA 有硬件访问权限
 2. Kernel Bypass：应用通过 verbs API 直接和 HCA 通信，不经过内核
 3. Zero-Copy：GPU 显存到网络之间没有中间拷贝
 
-结果：CPU 占用 0-5%，100Gbps 利用率 95%+，延迟从 10-50μs 降到 1-5μs。"
+结果：CPU 占用 0-5%，100Gbps 利用率 95%+，延迟从 10-50μs 降到 1-5μs。
 
-**2:15 - 2:45 | GPU Direct RDMA**
+**GPU Direct RDMA**：
+更进一步的是 GPU Direct RDMA（GDR）。没有 GDR：GPU->CPU->NIC。有 GDR：GPU->GPU（HCA 直接通过 PCIe 读 GPU 显存，网络传输到远端 HCA，HCA 直接写入远端 GPU 显存）。减少了 PCIe 往返。
 
-"更进一步的是 GPU Direct RDMA（GDR）。没有 GDR：GPU->CPU->NIC。有 GDR：GPU->GPU（HCA 直接通过 PCIe 读 GPU 显存，网络传输到远端 HCA，HCA 直接写入远端 GPU 显存）。减少了 PCIe 往返。"
-
-**2:45 - 3:00 | 在项目中的位置**
-
-"本项目不涉及真实 RDMA——教学焦点在通信模式而非硬件。但 `docs/rdma_vs_tcp.md` 有详细文档，包括 InfiniBand vs RoCE vs iWARP 的区别对比表。理解 RDMA 的原理对于 AI Infra 面试很重要，因为它解释了为什么现代框架能实现这么高的通信效率。"
+**在项目中的位置**：
+本项目不涉及真实 RDMA——实现焦点在通信模式而非硬件。但 `docs/rdma_vs_tcp.md` 有详细对比，包括 InfiniBand vs RoCE vs iWARP 的区别对比表。
 
 ---
 
-## 四、面试官追问（30 题）
+## 四、关键技术问题（30 题）
 
 ### 基础理解题
 
@@ -417,7 +373,7 @@ Megatron/DeepSpeed 用通信原语搭建完整训练系统（TP/PP/DP/ZeRO/MoE�
    **A**: 参数总量大（容量大）但推理计算量固定（效率高）。
 
 7. **Q**: Parameter Server 的通信量是 O(N*W)，为什么 Ring 可以到 O(2N)？
-   **A**: PS 有中心节点瓶颈，Ring 去中心化。理解"把数据拆散在环上流动"的拓扑设计。
+   **A**: PS 有中心节点瓶颈，Ring 去中心化。"把数据拆散在环上流动"的拓扑设计是关键。
 
 ### 项目实现题
 
@@ -494,28 +450,28 @@ Megatron/DeepSpeed 用通信原语搭建完整训练系统（TP/PP/DP/ZeRO/MoE�
     **A**: MLP 的 ffn 用 reduce_scatter + allgather 实现。这与本项目的 reduce_scatter + allgather 模块对应。
 
 30. **Q**: 本项目能否扩展成真实训练系统？
-    **A**: 理论上可以但实践不建议：需加 torch、NCCL 绑定、分布式 sampler、optimizer、checkpoint。更适合作为独立的教学项目。
+    **A**: 理论上可以但实践不建议：需加 torch、NCCL 绑定、分布式 sampler、optimizer、checkpoint。更适合作为独立的结构化原型。
 
 ---
 
-## 五、简历 Bullet
+## 五、项目亮点
 
-### 选项 A（偏技术深度）
+### 技术深度
 
 > Implemented a distributed communication primitives lab (~1500 lines Python + numpy) demonstrating Ring AllReduce, ReduceScatter, AllGather, MoE Dispatch, and MoE Combine via local simulation. Validated correctness across 23 pytest tests covering 2/4/8-rank configurations and non-uniform value distributions. The project decomposes AllReduce into reduce-scatter + all-gather phases with per-step data-flow logging.
 
-### 选项 B（偏项目完整度）
+### 项目完整度
 
-> Built an interview-oriented distributed systems lab with 5 standalone modules, 4 interactive demos, and comprehensive documentation including Mermaid diagrams and interview Q&A. The implementation covers communication topology design (logical ring for collectives, all-to-all for MoE routing), weighted combine with order-map reconstruction, and comparative analysis of RDMA vs TCP in training scenarios.
+> Built a distributed systems prototype with 5 standalone modules, 4 interactive demos, and comprehensive documentation including Mermaid diagrams. Covers communication topology design (logical ring for collectives, all-to-all for MoE routing), weighted combine with order-map reconstruction, and comparative analysis of RDMA vs TCP in training scenarios.
 
-### 选项 C（偏知识广度）
+### 知识广度
 
-> Developed a teaching framework that visualizes the data flow of distributed training primitives: ring-based all-reduce (O(2N) bandwidth independent of world size), scatter-reduce for gradient partitioning (ZeRO-compatible), all-gather for tensor parallel collection, and MoE top-k routing with dispatch/combine lifecycle (order-map mapping, weighted gradient merging). Includes pytest-validated correctness checks at each phase.
+> Implemented a framework that visualizes the data flow of distributed training primitives: ring-based all-reduce (O(2N) bandwidth independent of world size), scatter-reduce for gradient partitioning (ZeRO-compatible), all-gather for tensor parallel collection, and MoE top-k routing with dispatch/combine lifecycle (order-map mapping, weighted gradient merging). Includes pytest-validated correctness checks at each phase.
 
-### 每条 bullet 的核心理念
+### 项目描述原则
 
-- **不说 production-ready**——明确是 educational lab
+- **不说 production-ready**——明确是工程原型
 - **强调通信原语**——AllReduce / ReduceScatter / AllGather / MoE Dispatch / Combine
 - **量化**——1500 行、23 tests、2/4/8 rank
-- **不提 NCCL**——没有实现 NCCL，只是教学模拟
-- **体现面试价值**——"proves understanding of distributed communication primitives"
+- **不提 NCCL**——没有实现 NCCL，只是原型模拟
+- **展示对分布式通信原语的实现能力**

@@ -128,7 +128,7 @@ Combine 后：
   output[1] = 0.5 * D + 0.5 * A
 ```
 
-## 面试官可能追问的问题
+## 关键设计问题
 
 ### 1. 为什么需要 order_map？不能只用 token index 吗？
 

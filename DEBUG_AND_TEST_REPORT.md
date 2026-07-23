@@ -527,9 +527,9 @@ flowchart TD
 
 ---
 
-## 五、面试关键点
+## 五、关键设计要点
 
-### Ring AllReduce 面试关键点
+### Ring AllReduce 关键设计要点
 
 1. **通信量为什么是 O(2N)？** 两阶段各需 W-1 步，每步发送 N/W 元素，总计 2N(W-1)/W，当 W 大时趋近 2N。代码中 `range(W-1)` 循环体现步数，`chunk_len = N // W` 体现数据分片。
 2. **Scatter-reduce 结束时 fully-reduced chunk 在哪个位置？** 在 rank r 的 `(r+1) % W` 位置（不是 r），需要一次 reorder 再进入 all-gather。`reduced_idx = (r + 1) % W` 在代码行 109 明确展示。
@@ -537,7 +537,7 @@ flowchart TD
 4. **tensor 不能被 W 整除怎么办？** 代码通过 `assert len(ranks[0].tensor) % W == 0` 直接断言。生产系统需 padding。
 5. **和 Tree AllReduce 的优劣？** Ring 带宽最优（O(N)），但延迟与 W 成正比；Tree 延迟 O(log W)，适合小消息。NCCL 根据消息大小自动选择算法。
 
-### ReduceScatter / AllGather 面试关键点
+### ReduceScatter / AllGather 关键设计要点
 
 1. **ReduceScatter 和 Ring AllReduce 的关系？** ReduceScatter 是 Ring AllReduce 的第一阶段。代码实现中直接复用一模一样的 scatter-reduce 循环。
 2. **AllGather = 逆 ReduceScatter？** 不完全是——AllGather 没有 reduce，只有纯数据拷贝。但 AllReduce = ReduceScatter + AllGather 这个关系成立。
@@ -545,7 +545,7 @@ flowchart TD
 4. **ReduceScatter 的输出拼接验证逻辑？** 将各 rank 的归约 chunk 按 index 拼接，应该等于完整的 AllReduce 结果。测试 `test_concatenated_equals_full_reduce` 验证此属性。
 5. **独立使用场景？** ReduceScatter 可用于 ZeRO optimizer 的梯度分片（每个 rank 只保留自己的梯度片）；AllGather 可用于 Tensor Parallelism 的激活收集。
 
-### MoE Dispatch / Combine 面试关键点
+### MoE Dispatch / Combine 关键设计要点
 
 1. **Dispatch 为什么不是 broadcast？** 因为不同 expert 需要不同 token 子集，是 All-to-All 模式。代码中 `for t in range(num_tokens): for k in range(top_k):` 清楚地展示了每个 token 被打包到对应 expert 的 list。
 2. **order_map 为什么必不可少？** Expert 接收的 token 顺序由 dispatch 决定，与原始 batch 顺序无关。combine 时需要 order_map 反向映射 token→expert_local_position。
@@ -577,18 +577,16 @@ flowchart TD
 
 | 未实现 | 原因 |
 |--------|------|
-| 真实 NCCL/GPU | 增加依赖和复杂度，分散对数据流核心的教学目标 |
+| 真实 NCCL/GPU | 增加依赖和复杂度，偏离数据流核心的设计焦点 |
 | 多机通信 | 需要在多台机器部署，带来网络配置负担 |
 | 训练框架 | 训练细节（loss、optimizer、data loader）与通信原语正交 |
-| 极致性能 | 教学代码追求清晰，不追求执行效率 |
-| 更复杂的拓扑 | Ring 是分布式通信的基础，理解 ring 后可以扩展到 tree、double tree |
+| 极致性能 | 代码追求清晰可读，不追求执行效率 |
+| 更复杂的拓扑 | Ring 是分布式通信的基础，了解 ring 后可以扩展到 tree、double tree |
 
 ### 项目定位
 
-这是一个 **educational / interview-oriented lab**，不是生产系统。它适合：
+这是一个**分布式通信原语的结构化实现和验证工作**，不是生产系统。它的用途包括：
 
-- 面试前快速复习分布式通信原语的核心数据流
-- 教学环境中展示 AllReduce 的工作原理
-- 作为深入研究 NCCL/DeepSpeed/Megatron 前的第一步
+- 快速理解分布式通信原语的核心数据流
 
 所有结论均可由代码和测试输出验证。

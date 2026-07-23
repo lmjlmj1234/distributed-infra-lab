@@ -3,9 +3,8 @@ Simple micro-benchmarks for simulated collectives.
 
 Measures wall-clock time for ring-allreduce vs a naive all-reduce (all-to-all
 send followed by local reduce).  This is NOT a real benchmark — latencies are
-dominated by Python overhead, not actual bandwidth.  It serves to illustrate
-*why* ring topologies matter: O(N) per-rank communication vs O(N * W) for
-naive approaches.
+dominated by Python overhead, not actual bandwidth.  It provides a controlled
+comparison of O(N) per-rank communication vs O(N * W) for naive approaches.
 """
 
 from __future__ import annotations
